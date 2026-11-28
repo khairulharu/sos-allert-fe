@@ -37,16 +37,22 @@
   const showRadius = $derived(radiusVisible === undefined ? localRadius : radiusVisible)
 
   function coordsFor(value) {
-    return value &&
-      Number.isFinite(value.latitude) &&
-      Number.isFinite(value.longitude)
-      ? [value.latitude, value.longitude]
-      : null
+    if (!value) return null
+    const lat = value.latitude ?? value.lat
+    const lng = value.longitude ?? value.lng
+    return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null
   }
 
   const focusCoords = $derived(coordsFor(focus))
+  const liveCoords = $derived(
+    live && validCoords(live.latitude, live.longitude) ? [live.latitude, live.longitude] : null,
+  )
   const ownCoords = $derived(coordsFor(own))
-  const center = $derived(focusCoords || ownCoords || FALLBACK_CENTER)
+  const center = $derived(
+    fullscreen
+      ? ownCoords || liveCoords || focusCoords || FALLBACK_CENTER
+      : liveCoords || focusCoords || ownCoords || FALLBACK_CENTER,
+  )
 
   const label = $derived(
     radiusLabel ||
@@ -165,9 +171,18 @@
 
     const [lat, lng] = center
 
-    // Follow the first known position; afterwards the map stays where the
-    // user left it (recenter is explicit).
-    if (!centered && (focusCoords || ownCoords)) {
+    // Follow the first known position; afterwards a fullscreen map stays where
+    // the user left it (recenter is explicit), while a compact alert minimap
+    // keeps the reporter (and you, when known) framed in view.
+    const targetCoords = liveCoords || focusCoords
+    if (!fullscreen && targetCoords) {
+      if (ownCoords) {
+        map.fitBounds([targetCoords, ownCoords], { padding: [24, 24], maxZoom: 15 })
+      } else {
+        map.setView(targetCoords, 15)
+      }
+      centered = true
+    } else if (!centered && (targetCoords || ownCoords)) {
       map.setView(center, 15)
       centered = true
     }
@@ -175,7 +190,7 @@
     if (markersLayer) markersLayer.remove()
     markersLayer = L.layerGroup().addTo(map)
 
-    if (focusCoords) {
+    if (focusCoords && !liveCoords) {
       L.marker(focusCoords, { icon: focusIcon(), keyboard: false, zIndexOffset: 1200 })
         .addTo(markersLayer)
         .bindTooltip('Nearby SOS', { direction: 'top', offset: [0, -14] })
@@ -266,6 +281,9 @@
   $effect(() => {
     // Track reactive inputs and redraw markers whenever they change.
     const _center = center
+    const _live = liveCoords
+    const _focus = focusCoords
+    const _own = ownCoords
     const _responders = responders
     const _radius = radiusM
     const _visible = showRadius
@@ -284,7 +302,7 @@
   // Exported so a parent that hides `showControls` (HomeView) can drive the
   // same recenter action from its own floating chrome.
   export function recenter() {
-    map?.setView(center, 15)
+    map?.setView(ownCoords || center, 15)
     centered = true
   }
 
